@@ -4,7 +4,7 @@
     ".write": false,
     "progress": {
       ".read": true,
-      ".write": "auth != null && auth.uid === 'OWNER_UID_HERE'"
+      ".write": "auth != null && auth.uid === 'ZXLZ5i05kZhlbl65nY7ojLar3ul2'"
     }
   }
 }
