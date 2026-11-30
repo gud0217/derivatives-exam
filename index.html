@@ -21,7 +21,7 @@
   .bar { height:12px; background:var(--line); border-radius:6px; overflow:hidden; margin:10px 0 6px; }
   .bar > i { display:block; height:100%; width:0; background:var(--accent); transition:width .25s; }
   .bar.full > i { background:var(--done); }
-  .btns { display:flex; gap:8px; margin-top:10px; }
+  .btns { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
   button { font:inherit; font-size:13px; padding:6px 12px; border:1px solid var(--line); background:var(--card); color:var(--text); border-radius:8px; cursor:pointer; }
   button:hover { border-color:var(--accent); }
   .book { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-bottom:14px; }
@@ -46,7 +46,7 @@
   .chart .c.today i { background:var(--done); }
   .chart .c span { font-size:10px; color:var(--sub); margin-top:3px; white-space:nowrap; }
   .chart .c em { font-style:normal; font-size:10px; color:var(--sub); }
-  .datebadge { font-size:11px; color:var(--done); margin-left:4px; }
+  .sync { font-size:12px; color:var(--done); margin-left:auto; }
 </style>
 </head>
 <body>
@@ -57,6 +57,7 @@
     <div class="big">
       <span class="pct" id="pct">0%</span>
       <span class="meta" id="meta"></span>
+      <span class="sync" id="syncStatus">로딩 중...</span>
     </div>
     <div class="bar" id="bar"><i></i></div>
     <div class="meta" id="detail"></div>
@@ -88,7 +89,8 @@
 </div>
 
 <script>
-// [제목, 범위, 분]
+const DB_URL = "https://derivatives-exam-default-rtdb.firebaseio.com";
+
 const DATA = [
  {name:"기본서 1권 : 파생상품 I", units:[
   {name:"1단원. 선물·옵션 개요", l:[["1교시. 선물·옵션 개요(1)","p.2-12",47],["2교시. 선물·옵션 개요(2)","p.12-24",32],["3교시. 선물·옵션 개요(3)","p.25-35",55]]},
@@ -115,7 +117,6 @@ const DATA = [
 
 const KEY = "deriv-checklist-v1";
 const EXAM_KEY = "deriv-checklist-exam";
-// saved[id] = "YYYY-MM-DD"(완료일) | true(날짜 없는 예전 기록) | false/undefined(미완료)
 let saved = {};
 let exam = "";
 try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
@@ -125,10 +126,11 @@ const pad = n => String(n).padStart(2, "0");
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
 const todayStr = () => ymd(new Date());
 const dayDiff = (a, b) => Math.round((new Date(b + "T00:00:00") - new Date(a + "T00:00:00")) / 86400000);
-
 const fmt = m => Math.floor(m/60) + "시간 " + (m%60) + "분";
+
 const list = document.getElementById("list");
-const items = []; // {cb, min, book}
+const syncStatus = document.getElementById("syncStatus");
+const items = [];
 
 DATA.forEach((b, bi) => {
   const box = document.createElement("section");
@@ -158,6 +160,46 @@ DATA.forEach((b, bi) => {
   list.appendChild(box);
 });
 
+async function pushCloud() {
+  if (!DB_URL.startsWith("http")) return;
+  syncStatus.textContent = "저장 중...";
+  try {
+    await fetch(`${DB_URL.replace(/\/$/, "")}/progress.json`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ checks: saved, exam, updatedAt: Date.now() })
+    });
+    syncStatus.textContent = "클라우드 저장됨 ✓";
+  } catch (e) {
+    syncStatus.textContent = "오프라인 저장됨";
+  }
+}
+
+async function pullCloud() {
+  if (!DB_URL.startsWith("http")) {
+    syncStatus.textContent = "로컬 모드";
+    return;
+  }
+  try {
+    const res = await fetch(`${DB_URL.replace(/\/$/, "")}/progress.json`);
+    const data = await res.json();
+    if (data && typeof data === "object") {
+      saved = data.checks || {};
+      exam = data.exam || "";
+      examEl.value = exam;
+      items.forEach(i => { i.cb.checked = !!saved[i.id]; });
+      try {
+        localStorage.setItem(KEY, JSON.stringify(saved));
+        localStorage.setItem(EXAM_KEY, exam);
+      } catch (e) {}
+      update(false);
+    }
+    syncStatus.textContent = "클라우드 동기화됨 ✓";
+  } catch (e) {
+    syncStatus.textContent = "동기화 실패(로컬 사용)";
+  }
+}
+
 function update(persist) {
   let doneN=0, doneM=0, totM=0;
   const bd = DATA.map(()=>({d:0,t:0}));
@@ -166,7 +208,7 @@ function update(persist) {
     i.lab.classList.toggle("done", i.cb.checked);
     if (i.cb.checked) { doneN++; doneM += i.min; bd[i.book].d += i.min; }
   });
-  const pct = Math.round(doneM / totM * 1000) / 10; // 학습시간 기준
+  const pct = Math.round(doneM / totM * 1000) / 10;
   const full = doneN === items.length;
   const p = document.getElementById("pct");
   p.textContent = (Number.isInteger(pct) ? pct : pct.toFixed(1)) + "%";
@@ -179,12 +221,14 @@ function update(persist) {
     `강의 수 기준 ${(doneN/items.length*100).toFixed(1)}% · 수강 ${fmt(doneM)} / 전체 ${fmt(totM)} (남은 시간 ${fmt(totM-doneM)})`;
   bd.forEach((x,i)=>{ document.getElementById("bp"+i).textContent = Math.round(x.d/x.t*100) + "%"; });
   updatePlan(totM, doneM);
-  if (persist) { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {} }
+  if (persist) {
+    try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {}
+    pushCloud();
+  }
 }
 
 function updatePlan(totM, doneM) {
   const today = todayStr();
-  // 날짜별 수강 시간
   const byDay = {};
   items.forEach(i => {
     const v = saved[i.id];
@@ -193,7 +237,6 @@ function updatePlan(totM, doneM) {
   const todayM = byDay[today] || 0;
   const remain = totM - doneM;
 
-  // D-day / 일일 목표
   const dd = document.getElementById("dday"), goal = document.getElementById("goal");
   if (!exam) {
     dd.textContent = "";
@@ -206,8 +249,8 @@ function updatePlan(totM, doneM) {
     } else if (left < 0) {
       goal.innerHTML = `<span class="warn">시험일이 지났습니다.</span> 남은 강의 ${fmt(remain)}`;
     } else {
-      const days = left + 1; // 오늘 포함
-      const target = Math.ceil((remain + todayM) / days); // 오늘 시작 시점 기준 오늘 목표
+      const days = left + 1;
+      const target = Math.ceil((remain + todayM) / days);
       const need = Math.max(0, target - todayM);
       const per = Math.ceil(remain / days);
       goal.innerHTML = `남은 강의 <b>${fmt(remain)}</b> · 시험일까지 ${days}일(오늘 포함)<br>` +
@@ -217,16 +260,14 @@ function updatePlan(totM, doneM) {
     }
   }
 
-  // 연속 학습일
   let streak = 0;
   const d = new Date();
-  if (!byDay[today]) d.setDate(d.getDate() - 1); // 오늘 아직 안 했으면 어제부터 셈
+  if (!byDay[today]) d.setDate(d.getDate() - 1);
   while (byDay[ymd(d)]) { streak++; d.setDate(d.getDate() - 1); }
   const undated = items.filter(i => i.cb.checked && typeof saved[i.id] !== "string").length;
   document.getElementById("streak").textContent =
     `🔥 연속 학습 ${streak}일` + (undated ? ` · 날짜 기록 없는 완료 ${undated}강(그래프 제외)` : "");
 
-  // 14일 막대 그래프
   const days = [];
   for (let k = 13; k >= 0; k--) { const x = new Date(); x.setDate(x.getDate() - k); days.push(x); }
   const max = Math.max(60, ...days.map(x => byDay[ymd(x)] || 0));
@@ -237,19 +278,18 @@ function updatePlan(totM, doneM) {
   }).join("");
 }
 
-// 시험일
 const examEl = document.getElementById("exam");
 examEl.value = exam;
 examEl.addEventListener("change", () => {
   exam = examEl.value;
   try { localStorage.setItem(EXAM_KEY, exam); } catch (e) {}
   update(false);
+  pushCloud();
 });
 
-document.getElementById("all").onclick  = () => { items.forEach(i=>{ if(!i.cb.checked){ i.cb.checked=true; saved[i.id]=todayStr(); } });  update(true); };
-document.getElementById("none").onclick = () => { items.forEach(i=>{i.cb.checked=false; saved[i.id]=false;}); update(true); };
+document.getElementById("all").onclick  = () => { items.forEach(i=>{ if(!i.cb.checked){ i.cb.checked=true; saved[i.id]=todayStr(); } }); update(true); };
+document.getElementById("none").onclick = () => { if(confirm("전체 해제할까요?")){ items.forEach(i=>{i.cb.checked=false; saved[i.id]=false;}); update(true); } };
 
-// 내보내기 / 가져오기
 const ioMsg = document.getElementById("ioMsg");
 document.getElementById("exp").onclick = () => {
   const data = { app: "deriv-checklist", version: 1, exam, checks: saved };
@@ -288,6 +328,7 @@ fileEl.addEventListener("change", () => {
 });
 
 update(false);
+pullCloud();
 </script>
 </body>
 </html>
