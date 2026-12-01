@@ -9,7 +9,7 @@
     "users": {
       ".read": true,
       "$uid": {
-        ".write": "auth != null && auth.uid === $uid && (auth.uid === 'ZXLZ5i05kZhlbl65nY7ojLar3ul2' || auth.uid === 'FRIEND_UID_HERE')"
+        ".write": "auth != null && auth.uid === $uid && (auth.uid === 'ZXLZ5i05kZhlbl65nY7ojLar3ul2' || auth.uid === 'WbMnFOBIkChf6naYg3XSymBdaPz1')"
       }
     }
   }
