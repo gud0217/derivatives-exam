@@ -35,6 +35,9 @@
   body.readonly label:hover { background:none; }
   input[type=checkbox] { width:18px; height:18px; margin-top:2px; accent-color:var(--done); flex:none; }
   label.done .t { color:var(--sub); text-decoration:line-through; }
+  label > span { flex:1; min-width:0; }
+  input.dt { flex:none; font:inherit; font-size:12px; padding:1px 4px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--text); cursor:pointer; }
+  input.dt:disabled { border-color:transparent; background:none; color:var(--sub); cursor:default; opacity:1; }
   .m { color:var(--sub); font-size:12px; }
   .plan { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-bottom:16px; }
   .plan h2 { font-size:16px; margin:0 0 10px; }
@@ -239,14 +242,22 @@ DATA.forEach((b, bi) => {
       cb.type = "checkbox";
       const t = document.createElement("span");
       t.innerHTML = `<span class="t">${x[0]}</span> <span class="m">(${x[1] ? x[1] + " / " : ""}${x[2]}분)</span>`;
-      lab.append(cb, t);
+      // 완료한 날짜: 체크된 강의 옆에 표시되고, 편집 모드에서는 눌러서 바꿀 수 있습니다.
+      const dt = document.createElement("input");
+      dt.type = "date"; dt.className = "dt"; dt.title = "완료한 날짜";
+      lab.append(cb, t, dt);
       cb.addEventListener("change", () => {
         if (!canEdit()) { cb.checked = !!saved[id]; return; }
         saved[id] = cb.checked ? todayStr() : false;
         update(true);
       });
+      dt.addEventListener("change", () => {
+        if (!canEdit() || !dt.value || dt.value > todayStr()) { update(false); return; }
+        saved[id] = dt.value;
+        update(true);
+      });
       box.appendChild(lab);
-      items.push({cb, lab, min:x[2], book:bi, id});
+      items.push({cb, lab, dt, min:x[2], book:bi, id});
     });
   });
   list.appendChild(box);
@@ -539,9 +550,14 @@ async function initFirebase() {
 function update(save) {
   let doneN=0, doneM=0;
   const bd = DATA.map(()=>({d:0,t:0}));
+  const editable = canEdit(), today = todayStr();
   items.forEach(i => {
     bd[i.book].t += i.min;
     i.lab.classList.toggle("done", i.cb.checked);
+    i.dt.hidden = !i.cb.checked;
+    i.dt.value = typeof saved[i.id] === "string" ? saved[i.id] : "";
+    i.dt.disabled = !editable;
+    i.dt.max = today;
     if (i.cb.checked) { doneN++; doneM += i.min; bd[i.book].d += i.min; }
   });
   const totM = TOTAL_MIN;
