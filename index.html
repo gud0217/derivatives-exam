@@ -50,11 +50,17 @@
   .chart .c span { font-size:10px; color:var(--sub); margin-top:3px; white-space:nowrap; }
   .chart .c em { font-style:normal; font-size:10px; color:var(--sub); }
   .sync { font-size:12px; color:var(--done); margin-left:auto; }
+  .tabs { display:flex; gap:6px; margin-bottom:12px; flex-wrap:wrap; }
+  .tabs:empty { display:none; }
+  .tabs button { border-radius:999px; padding:5px 14px; }
+  .tabs button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .tabs button .tp { opacity:.8; margin-left:4px; font-size:12px; }
   .auth { display:flex; gap:8px; align-items:center; margin-left:auto; }
   .badge { font-size:12px; padding:2px 10px; border-radius:999px; background:var(--line); color:var(--sub); white-space:nowrap; }
   .badge.edit { background:var(--done); color:#fff; }
-  .uid { margin-top:10px; padding:8px 10px; border:1px dashed var(--accent); border-radius:8px; font-size:12px; word-break:break-all; }
-  .uid code { font-size:12px; }
+  .notice { margin-top:10px; padding:8px 10px; border:1px dashed var(--accent); border-radius:8px; font-size:12px; word-break:break-all; }
+  .notice.err { border-color:#dc2626; color:#dc2626; }
+  .notice code { font-size:12px; }
 </style>
 </head>
 <body>
@@ -62,6 +68,7 @@
   <h1>파생상품투자권유자문인력 완강 체크리스트</h1>
 
   <div class="summary">
+    <div class="tabs" id="tabs"></div>
     <div class="big">
       <span class="pct" id="pct">0%</span>
       <span class="meta" id="meta"></span>
@@ -78,7 +85,7 @@
         <button id="logoutBtn" hidden>로그아웃</button>
       </div>
     </div>
-    <div class="uid" id="uidBox" hidden></div>
+    <div class="notice" id="authMsg" hidden></div>
   </div>
 
   <div class="plan">
@@ -104,7 +111,6 @@
 
 <script>
 // ── Firebase 설정 ─────────────────────────────────────────────
-// Firebase 콘솔 > 프로젝트 설정 > 내 앱(웹)의 firebaseConfig 값을 붙여 넣으세요.
 // 이 값들은 공개되어도 괜찮습니다. 실제 쓰기 권한은 Realtime Database 보안 규칙이 막습니다.
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyBN8W4_J8ChEripqcATuVw0fWgrrnLt9lQ",
@@ -113,11 +119,16 @@ const FIREBASE_CONFIG = {
   projectId: "derivatives-exam",
   appId: "1:657511526106:web:77920e2e4da5425b8cffe3"
 };
-// 편집 권한을 가진 본인의 Firebase UID (첫 로그인 후 화면에 표시됩니다).
-// 화면의 편집/보기 모드 표시용이며, 실제 권한은 database.rules.json 규칙이 결정합니다.
-const OWNER_UID = "ZXLZ5i05kZhlbl65nY7ojLar3ul2";
+// 진도를 기록하는 사람들. uid는 각자 로그인하면 화면에 표시됩니다.
+// 여기 목록은 탭 표시용이고, 실제 쓰기 권한은 database.rules.json 규칙이 결정합니다.
+// 첫 번째 사람이 예전(/progress) 데이터를 이어받습니다.
+const MEMBERS = [
+  { uid: "ZXLZ5i05kZhlbl65nY7ojLar3ul2", name: "나" },
+  { uid: "", name: "동기" }
+];
 const SDK = "https://www.gstatic.com/firebasejs/10.12.2";
-const DB_PATH = "progress";
+const USERS_PATH = "users";
+const LEGACY_PATH = "progress";
 
 const DATA = [
  {name:"기본서 1권 : 파생상품 I", units:[
@@ -143,12 +154,18 @@ const DATA = [
  ]}
 ];
 
-const KEY = "deriv-checklist-v1";
-const EXAM_KEY = "deriv-checklist-exam";
-let saved = {};
-let exam = "";
-try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
-try { exam = localStorage.getItem(EXAM_KEY) || ""; } catch (e) {}
+const CACHE_KEY = "deriv-checklist-users-v2";
+const TAB_KEY = "deriv-checklist-tab";
+const members = MEMBERS.filter(m => m.uid);
+const isMember = uid => members.some(m => m.uid === uid);
+
+let all = {};        // uid -> { checks, exam }
+let selected = members[0] ? members[0].uid : "";
+let me = null;       // 로그인한 사용자
+let saved = {};      // 선택한 사람의 checks
+let exam = "";       // 선택한 사람의 시험일
+try { all = JSON.parse(localStorage.getItem(CACHE_KEY) || "{}") || {}; } catch (e) {}
+try { const t = localStorage.getItem(TAB_KEY); if (isMember(t)) selected = t; } catch (e) {}
 
 const pad = n => String(n).padStart(2, "0");
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
@@ -179,7 +196,7 @@ DATA.forEach((b, bi) => {
       const id = `${bi}-${ui}-${li}`;
       const lab = document.createElement("label");
       const cb = document.createElement("input");
-      cb.type = "checkbox"; cb.checked = !!saved[id];
+      cb.type = "checkbox";
       const t = document.createElement("span");
       t.innerHTML = `<span class="t">${x[0]}</span> <span class="m">(${x[1] ? x[1] + " / " : ""}${x[2]}분)</span>`;
       lab.append(cb, t);
@@ -194,74 +211,135 @@ DATA.forEach((b, bi) => {
   });
   list.appendChild(box);
 });
+const TOTAL_MIN = items.reduce((s, i) => s + i.min, 0);
 
-// ── 모드: local(Firebase 미설정) / view(보기 전용) / edit(본인 로그인) ──
-let mode = "view";
-const canEdit = () => mode !== "view";
+// ── 권한·화면 모드 ─────────────────────────────────────────────
+const canEdit = () => !!me && me.uid === selected && isMember(me.uid);
 
-function setMode(m) {
-  mode = m;
-  const ro = m === "view";
-  document.body.classList.toggle("readonly", ro);
-  items.forEach(i => { i.cb.disabled = ro; });
-  examEl.disabled = ro;
-  ["all", "none", "imp"].forEach(id => { $(id).disabled = ro; });
+function refreshMode() {
+  const edit = canEdit();
+  document.body.classList.toggle("readonly", !edit);
+  items.forEach(i => { i.cb.disabled = !edit; });
+  examEl.disabled = !edit;
+  ["all", "none", "imp"].forEach(id => { $(id).disabled = !edit; });
   const badge = $("modeBadge");
-  badge.textContent = m === "edit" ? "편집 모드" : m === "local" ? "로컬 모드" : "보기 전용";
-  badge.classList.toggle("edit", m !== "view");
+  badge.classList.toggle("edit", edit);
+  if (edit) badge.textContent = "편집 모드";
+  else if (me && !isMember(me.uid)) badge.textContent = "보기 전용 (편집 권한 없음)";
+  else if (me) badge.textContent = "보기 전용 (다른 사람 진도)";
+  else badge.textContent = "보기 전용";
+}
+
+function donePct(uid) {
+  const checks = (all[uid] && all[uid].checks) || {};
+  const done = items.reduce((s, i) => s + (checks[i.id] ? i.min : 0), 0);
+  return Math.round(done / TOTAL_MIN * 100);
+}
+
+function renderTabs() {
+  const tabs = $("tabs");
+  if (members.length < 2) { tabs.innerHTML = ""; return; }
+  tabs.innerHTML = "";
+  members.forEach(m => {
+    const b = document.createElement("button");
+    b.className = m.uid === selected ? "on" : "";
+    b.innerHTML = `<span></span><span class="tp">${donePct(m.uid)}%</span>`;
+    b.firstChild.textContent = m.name;
+    b.onclick = () => selectMember(m.uid);
+    tabs.appendChild(b);
+  });
+}
+
+function selectMember(uid) {
+  selected = uid;
+  try { localStorage.setItem(TAB_KEY, uid); } catch (e) {}
+  showSelected();
+}
+
+// 선택한 사람의 데이터를 화면에 반영합니다.
+function showSelected() {
+  const d = all[selected] || {};
+  saved = Object.assign({}, d.checks || {});
+  exam = d.exam || "";
+  examEl.value = exam;
+  items.forEach(i => { i.cb.checked = !!saved[i.id]; });
+  refreshMode();
+  update(false);
+}
+
+// ── 로그인 안내 ───────────────────────────────────────────────
+const UA = navigator.userAgent;
+const IN_APP = /KAKAOTALK|NAVER\(|Instagram|FBAN|FBAV|Line\/|DaumApps|everytimeApp|; wv\)/i.test(UA);
+
+function showAuthMsg(html, isErr) {
+  const box = $("authMsg");
+  if (!html) { box.hidden = true; return; }
+  box.hidden = false;
+  box.classList.toggle("err", !!isErr);
+  box.innerHTML = html;
+}
+
+function inAppNotice() {
+  let html = "카카오톡·네이버 같은 앱 안의 브라우저에서는 구글이 로그인을 막아요. " +
+    "<b>크롬이나 사파리</b>로 이 페이지를 열어 주세요.";
+  if (/KAKAOTALK/i.test(UA)) html += ` <button id="openExt">외부 브라우저로 열기</button>`;
+  showAuthMsg(html, true);
+  const btn = $("openExt");
+  if (btn) btn.onclick = () => { location.href = "kakaotalk://web/openExternal?url=" + encodeURIComponent(location.href); };
+}
+
+function authErrorText(e) {
+  const code = (e && e.code) || "";
+  if (code === "auth/unauthorized-domain") return "이 주소가 Firebase 승인된 도메인에 없어요. (Authentication > 설정 > 승인된 도메인)";
+  if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") return "로그인 창이 닫혔어요. 다시 시도해 주세요.";
+  if (code === "auth/network-request-failed") return "네트워크 오류로 로그인하지 못했어요.";
+  if (code === "auth/web-storage-unsupported") return "브라우저 설정에서 쿠키·사이트 데이터를 허용해 주세요. (시크릿 모드에서는 안 될 수 있어요)";
+  return "로그인 실패: " + (code || (e && e.message) || "알 수 없는 오류");
+}
+
+function showUidNotice(user) {
+  if (!user || isMember(user.uid)) { showAuthMsg(""); return; }
+  showAuthMsg(`편집 권한이 없는 계정이에요. 아래 UID를 사이트 관리자에게 보내 주세요.<br>` +
+    `내 UID: <code id="uidText"></code> <button id="uidCopy">복사</button>`);
+  $("uidText").textContent = user.uid;
+  $("uidCopy").onclick = () => navigator.clipboard.writeText(user.uid).then(() => { $("uidCopy").textContent = "복사됨"; });
 }
 
 // ── Firebase 연동 ───────────────────────────────────────────
-let fb = null;   // { db, ref, set, serverTimestamp }
-let remoteEmpty = false;
+let fb = null;
+let usersLoaded = false, migrated = false;
 
 function cacheLocal() {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(saved));
-    localStorage.setItem(EXAM_KEY, exam);
-  } catch (e) {}
+  try { localStorage.setItem(CACHE_KEY, JSON.stringify(all)); } catch (e) {}
 }
 
 function persist() {
+  all[selected] = { checks: Object.assign({}, saved), exam };
   cacheLocal();
-  if (mode === "local") { syncStatus.textContent = "이 기기에 저장됨"; return; }
-  if (mode !== "edit" || !fb) return;
+  if (!canEdit() || !fb) return;
   syncStatus.textContent = "저장 중...";
-  fb.set(fb.ref(fb.db, DB_PATH), { checks: saved, exam, updatedAt: fb.serverTimestamp() })
+  fb.set(fb.ref(fb.db, `${USERS_PATH}/${me.uid}`), { checks: saved, exam, updatedAt: fb.serverTimestamp() })
     .then(() => { syncStatus.textContent = "클라우드 저장됨 ✓"; })
     .catch(e => {
       syncStatus.textContent = e && e.code === "PERMISSION_DENIED" ? "저장 실패: 쓰기 권한 없음" : "저장 실패";
     });
 }
 
-function applyRemote(data) {
-  remoteEmpty = !(data && typeof data === "object");
-  saved = (!remoteEmpty && data.checks) || {};
-  exam = (!remoteEmpty && data.exam) || "";
-  examEl.value = exam;
-  items.forEach(i => { i.cb.checked = !!saved[i.id]; });
-  cacheLocal();
-  update(false);
-  syncStatus.textContent = "클라우드 동기화됨 ✓";
-}
-
-function showUid(user) {
-  const box = $("uidBox");
-  if (!user || OWNER_UID) { box.hidden = true; return; }
-  box.hidden = false;
-  box.innerHTML = `내 UID: <code id="uidText"></code> <button id="uidCopy">복사</button><br>` +
-    `이 값을 Firebase 보안 규칙과 index.html의 <code>OWNER_UID</code>에 넣으면 나만 쓸 수 있게 됩니다.`;
-  $("uidText").textContent = user.uid;
-  $("uidCopy").onclick = () => navigator.clipboard.writeText(user.uid).then(() => { $("uidCopy").textContent = "복사됨"; });
+// 첫 번째 사람이 로그인했는데 새 경로에 데이터가 없으면 예전(/progress) 데이터를 옮겨 옵니다.
+function tryMigrate() {
+  if (migrated || !fb || !usersLoaded || !me || !members[0] || me.uid !== members[0].uid) return;
+  migrated = true;
+  if (all[me.uid]) return;
+  fb.get(fb.ref(fb.db, LEGACY_PATH)).then(snap => {
+    const v = snap.val();
+    if (!v || !v.checks || all[me.uid]) return;
+    return fb.set(fb.ref(fb.db, `${USERS_PATH}/${me.uid}`), { checks: v.checks, exam: v.exam || "", updatedAt: fb.serverTimestamp() })
+      .then(() => { syncStatus.textContent = "예전 진도를 옮겨 왔어요 ✓"; });
+  }).catch(() => {});
 }
 
 async function initFirebase() {
-  if (!FIREBASE_CONFIG.apiKey) {
-    setMode("local");
-    syncStatus.textContent = "로컬 모드 (Firebase 설정 전)";
-    return;
-  }
-  setMode("view");
+  if (IN_APP) inAppNotice();
   try {
     const [appM, authM, dbM] = await Promise.all([
       import(`${SDK}/firebase-app.js`),
@@ -271,40 +349,57 @@ async function initFirebase() {
     const app = appM.initializeApp(FIREBASE_CONFIG);
     const auth = authM.getAuth(app);
     const db = dbM.getDatabase(app);
-    fb = { db, ref: dbM.ref, set: dbM.set, serverTimestamp: dbM.serverTimestamp };
+    fb = { db, ref: dbM.ref, set: dbM.set, get: dbM.get, serverTimestamp: dbM.serverTimestamp };
 
-    dbM.onValue(dbM.ref(db, DB_PATH), snap => applyRemote(snap.val()),
-      () => { syncStatus.textContent = "불러오기 실패 (읽기 권한 확인 필요)"; });
+    dbM.onValue(dbM.ref(db, USERS_PATH), snap => {
+      all = snap.val() || {};
+      usersLoaded = true;
+      cacheLocal();
+      showSelected();
+      syncStatus.textContent = "클라우드 동기화됨 ✓";
+      tryMigrate();
+    }, () => { syncStatus.textContent = "불러오기 실패 (읽기 권한 확인 필요)"; });
 
     const loginBtn = $("loginBtn"), logoutBtn = $("logoutBtn");
-    loginBtn.onclick = () => authM.signInWithPopup(auth, new authM.GoogleAuthProvider())
-      .catch(e => { ioMsg.textContent = "로그인 실패: " + (e.code || e.message); });
+    const provider = new authM.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+    loginBtn.onclick = () => {
+      if (IN_APP) { inAppNotice(); return; }
+      showAuthMsg("");
+      authM.signInWithPopup(auth, provider).catch(e => {
+        // 팝업이 막힌 환경에서는 페이지 이동 방식으로 다시 시도합니다.
+        if (e && (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-environment")) {
+          return authM.signInWithRedirect(auth, provider);
+        }
+        throw e;
+      }).catch(e => showAuthMsg(authErrorText(e), true));
+    };
     logoutBtn.onclick = () => authM.signOut(auth);
+    authM.getRedirectResult(auth).catch(e => showAuthMsg(authErrorText(e), true));
 
     authM.onAuthStateChanged(auth, user => {
+      me = user;
       loginBtn.hidden = !!user;
       logoutBtn.hidden = !user;
-      showUid(user);
-      const owner = user && (!OWNER_UID || user.uid === OWNER_UID);
-      setMode(owner ? "edit" : "view");
-      if (user && !owner) $("modeBadge").textContent = "보기 전용 (편집 권한 없음)";
-      // 클라우드가 비어 있고 이 기기에 기록이 있으면 첫 로그인 때 올려 줍니다.
-      if (owner && remoteEmpty && Object.values(saved).some(Boolean)) persist();
+      if (user) showUidNotice(user); else if (!IN_APP) showAuthMsg("");
+      if (user && isMember(user.uid)) selectMember(user.uid);
+      else showSelected();
+      tryMigrate();
     });
   } catch (e) {
-    setMode("view");
-    syncStatus.textContent = "Firebase 연결 실패 (보기 전용)";
+    syncStatus.textContent = "Firebase 연결 실패 (저장된 화면 표시 중)";
   }
 }
 
 function update(save) {
-  let doneN=0, doneM=0, totM=0;
+  let doneN=0, doneM=0;
   const bd = DATA.map(()=>({d:0,t:0}));
   items.forEach(i => {
-    totM += i.min; bd[i.book].t += i.min;
+    bd[i.book].t += i.min;
     i.lab.classList.toggle("done", i.cb.checked);
     if (i.cb.checked) { doneN++; doneM += i.min; bd[i.book].d += i.min; }
   });
+  const totM = TOTAL_MIN;
   const pct = Math.round(doneM / totM * 1000) / 10;
   const full = doneN === items.length;
   const p = $("pct");
@@ -319,6 +414,7 @@ function update(save) {
   bd.forEach((x,i)=>{ $("bp"+i).textContent = Math.round(x.d/x.t*100) + "%"; });
   updatePlan(totM, doneM);
   if (save) persist();
+  renderTabs();
 }
 
 function updatePlan(totM, doneM) {
@@ -334,7 +430,7 @@ function updatePlan(totM, doneM) {
   const dd = $("dday"), goal = $("goal");
   if (!exam) {
     dd.textContent = "";
-    goal.textContent = "시험일을 입력하면 하루 목표 수강 시간을 계산해 드립니다.";
+    goal.textContent = canEdit() ? "시험일을 입력하면 하루 목표 수강 시간을 계산해 드립니다." : "시험일이 아직 입력되지 않았습니다.";
   } else {
     const left = dayDiff(today, exam);
     dd.textContent = left > 0 ? `D-${left}` : left === 0 ? "D-Day" : `D+${-left}`;
@@ -372,7 +468,6 @@ function updatePlan(totM, doneM) {
   }).join("");
 }
 
-examEl.value = exam;
 examEl.addEventListener("change", () => {
   if (!canEdit()) { examEl.value = exam; return; }
   exam = examEl.value;
@@ -417,7 +512,7 @@ fileEl.addEventListener("change", () => {
   r.readAsText(f);
 });
 
-update(false);
+showSelected();
 initFirebase();
 </script>
 </body>

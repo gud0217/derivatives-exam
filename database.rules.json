@@ -4,7 +4,13 @@
     ".write": false,
     "progress": {
       ".read": true,
-      ".write": "auth != null && auth.uid === 'ZXLZ5i05kZhlbl65nY7ojLar3ul2'"
+      ".write": false
+    },
+    "users": {
+      ".read": true,
+      "$uid": {
+        ".write": "auth != null && auth.uid === $uid && (auth.uid === 'ZXLZ5i05kZhlbl65nY7ojLar3ul2' || auth.uid === 'FRIEND_UID_HERE')"
+      }
     }
   }
 }
