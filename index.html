@@ -61,6 +61,43 @@
   .notice { margin-top:10px; padding:8px 10px; border:1px dashed var(--accent); border-radius:8px; font-size:12px; word-break:break-all; }
   .notice.err { border-color:#dc2626; color:#dc2626; }
   .notice code { font-size:12px; }
+
+  /* ── 대결(1:1 비교) 탭 ── */
+  :root { --pa:#2563eb; --pb:#ea580c; --gold:#d97706; }
+  @media (prefers-color-scheme: dark) { :root { --pa:#60a5fa; --pb:#fb923c; --gold:#fbbf24; } }
+  body.vsmode #pct, body.vsmode #meta, body.vsmode #bar, body.vsmode #detail,
+  body.vsmode #all, body.vsmode #none, body.vsmode .plan, body.vsmode #list { display:none; }
+  body:not(.vsmode) #versus { display:none; }
+  .tabs button.vs-tab.on { background:linear-gradient(90deg, var(--pa), var(--pb)); border-color:transparent; }
+  .versus { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  .vs-head { display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:8px; text-align:center; }
+  .vs-head .pl { min-width:0; }
+  .vs-head .nm { font-weight:700; font-size:16px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .vs-head .crown { font-size:22px; height:28px; line-height:28px; }
+  .vs-head .bigp { font-size:34px; font-weight:800; line-height:1.1; }
+  .vs-head .a .bigp, .vs-head .a .nm { color:var(--pa); }
+  .vs-head .b .bigp, .vs-head .b .nm { color:var(--pb); }
+  .vsx { font-size:22px; font-weight:900; font-style:italic; letter-spacing:1px; color:var(--sub); }
+  .vsx .score { font-size:15px; font-style:normal; color:var(--text); margin-top:2px; white-space:nowrap; }
+  .tug { display:flex; height:14px; border-radius:7px; overflow:hidden; margin:14px 0 8px; background:var(--line); }
+  .tug i { display:block; height:100%; transition:width .4s; }
+  .tug .ta { background:var(--pa); }
+  .tug .tb { background:var(--pb); }
+  .lead { text-align:center; font-size:14px; font-weight:600; margin-bottom:6px; }
+  .rounds { margin-top:12px; }
+  .vr { margin:10px 0; }
+  .vr .vl { text-align:center; font-size:12px; color:var(--sub); margin-bottom:3px; }
+  .vbars { display:grid; grid-template-columns:1fr 1fr; gap:4px; }
+  .half { position:relative; height:22px; background:var(--bg); border-radius:6px; overflow:hidden; display:flex; }
+  .half.l { justify-content:flex-end; }
+  .half i { display:block; height:100%; opacity:.35; transition:width .4s; }
+  .half.l i { background:var(--pa); }
+  .half.r i { background:var(--pb); }
+  .half i.win { opacity:.9; }
+  .half span { position:absolute; top:0; bottom:0; display:flex; align-items:center; font-size:12px; font-weight:600; padding:0 8px; }
+  .half.l span { left:0; }
+  .half.r span { right:0; }
+  .half span.win::after { content:" 👑"; }
 </style>
 </head>
 <body>
@@ -87,6 +124,8 @@
     </div>
     <div class="notice" id="authMsg" hidden></div>
   </div>
+
+  <section class="versus" id="versus"></section>
 
   <div class="plan">
     <h2>학습 계획</h2>
@@ -123,8 +162,8 @@ const FIREBASE_CONFIG = {
 // 여기 목록은 탭 표시용이고, 실제 쓰기 권한은 database.rules.json 규칙이 결정합니다.
 // 첫 번째 사람이 예전(/progress) 데이터를 이어받습니다.
 const MEMBERS = [
-  { uid: "ZXLZ5i05kZhlbl65nY7ojLar3ul2", name: "나" },
-  { uid: "", name: "동기" }
+  { uid: "ZXLZ5i05kZhlbl65nY7ojLar3ul2", name: "박주임" },
+  { uid: "", name: "백주임" }
 ];
 const SDK = "https://www.gstatic.com/firebasejs/10.12.2";
 const USERS_PATH = "users";
@@ -158,6 +197,7 @@ const CACHE_KEY = "deriv-checklist-users-v2";
 const TAB_KEY = "deriv-checklist-tab";
 const members = MEMBERS.filter(m => m.uid);
 const isMember = uid => members.some(m => m.uid === uid);
+const VS = "__vs__";   // 대결 탭
 
 let all = {};        // uid -> { checks, exam }
 let selected = members[0] ? members[0].uid : "";
@@ -165,7 +205,7 @@ let me = null;       // 로그인한 사용자
 let saved = {};      // 선택한 사람의 checks
 let exam = "";       // 선택한 사람의 시험일
 try { all = JSON.parse(localStorage.getItem(CACHE_KEY) || "{}") || {}; } catch (e) {}
-try { const t = localStorage.getItem(TAB_KEY); if (isMember(t)) selected = t; } catch (e) {}
+try { const t = localStorage.getItem(TAB_KEY); if (isMember(t) || (t === VS && members.length >= 2)) selected = t; } catch (e) {}
 
 const pad = n => String(n).padStart(2, "0");
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
@@ -225,6 +265,7 @@ function refreshMode() {
   const badge = $("modeBadge");
   badge.classList.toggle("edit", edit);
   if (edit) badge.textContent = "편집 모드";
+  else if (selected === VS) badge.textContent = "대결 보기";
   else if (me && !isMember(me.uid)) badge.textContent = "보기 전용 (편집 권한 없음)";
   else if (me) badge.textContent = "보기 전용 (다른 사람 진도)";
   else badge.textContent = "보기 전용";
@@ -256,6 +297,77 @@ function renderTabs() {
     b.onclick = () => selectMember(m.uid);
     tabs.appendChild(b);
   });
+  const v = document.createElement("button");
+  v.className = "vs-tab" + (selected === VS ? " on" : "");
+  v.textContent = "⚔️ 대결";
+  v.onclick = () => selectMember(VS);
+  tabs.appendChild(v);
+}
+
+// ── 대결 탭: 사람별 통계와 라운드 비교 ────────────────────────────
+function statsFor(uid) {
+  const checks = dataFor(uid).checks || {};
+  const today = todayStr();
+  const book = DATA.map(() => ({d:0, t:0}));
+  const byDay = {};
+  let doneN = 0, doneM = 0;
+  items.forEach(i => {
+    book[i.book].t += i.min;
+    const v = checks[i.id];
+    if (!v) return;
+    doneN++; doneM += i.min; book[i.book].d += i.min;
+    if (typeof v === "string") byDay[v] = (byDay[v] || 0) + i.min;
+  });
+  let streak = 0;
+  const d = new Date();
+  if (!byDay[today]) d.setDate(d.getDate() - 1);
+  while (byDay[ymd(d)]) { streak++; d.setDate(d.getDate() - 1); }
+  let week = 0;
+  for (let k = 0; k < 7; k++) { const x = new Date(); x.setDate(x.getDate() - k); week += byDay[ymd(x)] || 0; }
+  return { doneN, doneM, pct: doneM / TOTAL_MIN * 100, book: book.map(b => b.d / b.t * 100),
+           todayM: byDay[today] || 0, week, streak };
+}
+
+function renderVersus() {
+  const box = $("versus");
+  const [A, B] = members;
+  if (!A || !B) { box.innerHTML = ""; return; }
+  const a = statsFor(A.uid), b = statsFor(B.uid);
+  const pctF = v => (Math.round(v * 10) / 10) + "%";
+  const rounds = [
+    { label: "전체 진도", a: a.pct, b: b.pct, f: pctF, max: 100 },
+    ...DATA.map((bk, i) => ({ label: bk.name.split(" : ")[0], a: a.book[i], b: b.book[i], f: v => Math.round(v) + "%", max: 100 })),
+    { label: "오늘 수강", a: a.todayM, b: b.todayM, f: v => v + "분" },
+    { label: "최근 7일 수강", a: a.week, b: b.week, f: v => v + "분" },
+    { label: "연속 학습", a: a.streak, b: b.streak, f: v => v + "일" }
+  ];
+  let sa = 0, sb = 0;
+  const rows = rounds.map(r => {
+    const max = r.max || Math.max(r.a, r.b, 1);
+    const win = r.a > r.b ? "a" : r.b > r.a ? "b" : "";
+    if (win === "a") sa++; else if (win === "b") sb++;
+    return `<div class="vr"><div class="vl">${r.label}</div><div class="vbars">` +
+      `<div class="half l"><i class="${win === "a" ? "win" : ""}" style="width:${r.a / max * 100}%"></i><span class="${win === "a" ? "win" : ""}">${r.f(r.a)}</span></div>` +
+      `<div class="half r"><i class="${win === "b" ? "win" : ""}" style="width:${r.b / max * 100}%"></i><span class="${win === "b" ? "win" : ""}">${r.f(r.b)}</span></div>` +
+      `</div></div>`;
+  }).join("");
+
+  const diff = a.doneM - b.doneM;
+  const share = a.doneM + b.doneM ? a.doneM / (a.doneM + b.doneM) * 100 : 50;
+  const lead = diff === 0 ? "🤝 막상막하! 수강 시간이 같아요"
+    : `🏆 ${diff > 0 ? A.name : B.name} 리드 · ${Math.abs(diff) < 60 ? Math.abs(diff) + "분" : fmt(Math.abs(diff))} 차이`;
+  const player = (m, s, cls, leading) =>
+    `<div class="pl ${cls}"><div class="crown">${leading ? "👑" : ""}</div><div class="nm"></div>` +
+    `<div class="bigp">${pctF(s.pct)}</div><div class="meta">${s.doneN} / ${items.length}강 · ${fmt(s.doneM)}</div></div>`;
+
+  box.innerHTML =
+    `<div class="vs-head">${player(A, a, "a", diff > 0)}<div class="vsx">VS<div class="score">${sa} : ${sb}</div></div>${player(B, b, "b", diff < 0)}</div>` +
+    `<div class="tug"><i class="ta" style="width:${share}%"></i><i class="tb" style="width:${100 - share}%"></i></div>` +
+    `<div class="lead">${lead}</div>` +
+    `<div class="meta" style="text-align:center">라운드 승리 수 ${sa} : ${sb} · 줄다리기 막대는 수강 시간 비율</div>` +
+    `<div class="rounds">${rows}</div>`;
+  box.querySelector(".a .nm").textContent = A.name;
+  box.querySelector(".b .nm").textContent = B.name;
 }
 
 function selectMember(uid) {
@@ -266,6 +378,16 @@ function selectMember(uid) {
 
 // 선택한 사람의 데이터를 화면에 반영합니다.
 function showSelected() {
+  const vs = selected === VS && members.length >= 2;
+  if (selected === VS && !vs) selected = members[0] ? members[0].uid : "";
+  document.body.classList.toggle("vsmode", vs);
+  if (vs) {
+    saved = {}; exam = "";
+    refreshMode();
+    renderVersus();
+    renderTabs();
+    return;
+  }
   const d = dataFor(selected);
   saved = Object.assign({}, d.checks || {});
   exam = d.exam || "";
