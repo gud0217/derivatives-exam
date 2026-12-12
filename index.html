@@ -101,6 +101,17 @@
   .half.l span { left:0; }
   .half.r span { right:0; }
   .half span.win::after { content:" 👑"; }
+
+  /* ── 복습 체크표 ── */
+  .rv { display:flex; gap:4px; align-items:center; flex-wrap:wrap; margin-top:3px; font-size:11px; color:var(--sub); }
+  .rv button { font-size:11px; line-height:18px; padding:0 9px; border-radius:999px; }
+  .rv button.on { background:var(--done); border-color:var(--done); color:#fff; }
+  .rv button:disabled { opacity:1; cursor:default; }
+  .rv button:disabled:not(.on) { opacity:.45; }
+  .book .brv { margin:0 0 2px; }
+  .rvrow { display:grid; grid-template-columns:72px 1fr auto; gap:10px; align-items:center; margin:6px 0; font-size:13px; }
+  .rvrow .bar { margin:0; height:10px; }
+  .rvrow .bar > i { background:var(--done); }
 </style>
 </head>
 <body>
@@ -147,6 +158,12 @@
       <input type="file" id="file" accept=".json,application/json" hidden>
     </div>
     <div class="meta" id="ioMsg" style="margin-top:6px"></div>
+  </div>
+
+  <div class="plan" id="reviewBox">
+    <h2>복습 체크표</h2>
+    <div id="reviewRows"></div>
+    <div class="meta" id="reviewMeta" style="margin-top:6px"></div>
   </div>
 
   <div id="list"></div>
@@ -210,6 +227,9 @@ let selected = members[0] ? members[0].uid : "";
 let me = null;       // 로그인한 사용자
 let saved = {};      // 선택한 사람의 checks
 let exam = "";       // 선택한 사람의 시험일
+let reviews = {};    // 선택한 사람의 복습 기록: "강의id_회차" -> 복습한 날짜
+const REVIEW_ROUNDS = 3;
+const rvKey = (id, n) => `${id}_${n}`;
 try { all = JSON.parse(localStorage.getItem(CACHE_KEY) || "{}") || {}; } catch (e) {}
 try { const t = localStorage.getItem(TAB_KEY); if (isMember(t) || (t === VS && members.length >= 2)) selected = t; } catch (e) {}
 
@@ -234,6 +254,9 @@ DATA.forEach((b, bi) => {
   const tot = b.units.reduce((s,u)=>s+u.l.reduce((a,x)=>a+x[2],0),0);
   h.innerHTML = `<span>${b.name} <span class="m">(${cnt}강 / ${tot}분)</span></span><span class="bpct" id="bp${bi}">0%</span>`;
   box.appendChild(h);
+  const brv = document.createElement("div");
+  brv.className = "m brv"; brv.id = `br${bi}`;
+  box.appendChild(brv);
   b.units.forEach((u, ui) => {
     const uh = document.createElement("div");
     uh.className = "unit"; uh.textContent = u.name;
@@ -248,6 +271,25 @@ DATA.forEach((b, bi) => {
       // 완료한 날짜: 체크된 강의 옆에 표시되고, 편집 모드에서는 눌러서 바꿀 수 있습니다.
       const dt = document.createElement("input");
       dt.type = "date"; dt.className = "dt"; dt.title = "완료한 날짜";
+      // 복습 체크: 강의를 완료한 뒤 회차별로 누를 수 있고, 누른 날짜가 함께 기록됩니다.
+      const rv = document.createElement("div");
+      rv.className = "rv";
+      rv.append("복습");
+      const rvBtns = [];
+      for (let n = 1; n <= REVIEW_ROUNDS; n++) {
+        const rb = document.createElement("button");
+        rb.type = "button"; rb.textContent = `${n}회`;
+        rb.addEventListener("click", e => {
+          e.preventDefault();   // label 안에 있어서 강의 체크박스가 같이 눌리지 않게 막습니다.
+          if (!canEdit() || !cb.checked) return;
+          const k = rvKey(id, n);
+          if (reviews[k]) delete reviews[k]; else reviews[k] = todayStr();
+          update(true);
+        });
+        rv.appendChild(rb);
+        rvBtns.push(rb);
+      }
+      t.appendChild(rv);
       lab.append(cb, t, dt);
       cb.addEventListener("change", () => {
         if (!canEdit()) { cb.checked = !!saved[id]; return; }
@@ -260,7 +302,7 @@ DATA.forEach((b, bi) => {
         update(true);
       });
       box.appendChild(lab);
-      items.push({cb, lab, dt, min:x[2], book:bi, id});
+      items.push({cb, lab, dt, rvBtns, min:x[2], book:bi, id});
     });
   });
   list.appendChild(box);
@@ -338,8 +380,11 @@ function statsFor(uid) {
   while (byDay[ymd(d)]) { streak++; d.setDate(d.getDate() - 1); }
   let week = 0;
   for (let k = 0; k < 7; k++) { const x = new Date(); x.setDate(x.getDate() - k); week += byDay[ymd(x)] || 0; }
+  const rv = dataFor(uid).reviews || {};
+  let rvN = 0;
+  items.forEach(i => { for (let n = 1; n <= REVIEW_ROUNDS; n++) if (rv[rvKey(i.id, n)]) rvN++; });
   return { doneN, doneM, pct: doneM / TOTAL_MIN * 100, book: book.map(b => b.d / b.t * 100),
-           todayM: byDay[today] || 0, week, streak };
+           todayM: byDay[today] || 0, week, streak, rvPct: rvN / (items.length * REVIEW_ROUNDS) * 100 };
 }
 
 function renderVersus() {
@@ -353,7 +398,8 @@ function renderVersus() {
     ...DATA.map((bk, i) => ({ label: bk.name.split(" : ")[0], a: a.book[i], b: b.book[i], f: v => Math.round(v) + "%", max: 100 })),
     { label: "오늘 수강", a: a.todayM, b: b.todayM, f: v => v + "분" },
     { label: "최근 7일 수강", a: a.week, b: b.week, f: v => v + "분" },
-    { label: "연속 학습", a: a.streak, b: b.streak, f: v => v + "일" }
+    { label: "연속 학습", a: a.streak, b: b.streak, f: v => v + "일" },
+    { label: `복습 진도 (${REVIEW_ROUNDS}회독 기준)`, a: a.rvPct, b: b.rvPct, f: v => Math.round(v) + "%", max: 100 }
   ];
   let sa = 0, sb = 0;
   const rows = rounds.map(r => {
@@ -396,7 +442,7 @@ function showSelected() {
   if (selected === VS && !vs) selected = members[0] ? members[0].uid : "";
   document.body.classList.toggle("vsmode", vs);
   if (vs) {
-    saved = {}; exam = "";
+    saved = {}; exam = ""; reviews = {};
     refreshMode();
     renderVersus();
     renderTabs();
@@ -404,6 +450,7 @@ function showSelected() {
   }
   const d = dataFor(selected);
   saved = Object.assign({}, d.checks || {});
+  reviews = Object.assign({}, d.reviews || {});
   exam = d.exam || "";
   examEl.value = exam;
   items.forEach(i => { i.cb.checked = !!saved[i.id]; });
@@ -480,11 +527,11 @@ function cacheLocal() {
 }
 
 function persist() {
-  all[selected] = { checks: Object.assign({}, saved), exam };
+  all[selected] = { checks: Object.assign({}, saved), exam, reviews: Object.assign({}, reviews) };
   cacheLocal();
   if (!canEdit() || !fb) return;
   syncStatus.textContent = "저장 중...";
-  fb.set(fb.ref(fb.db, `${USERS_PATH}/${me.uid}`), { checks: saved, exam, updatedAt: fb.serverTimestamp() })
+  fb.set(fb.ref(fb.db, `${USERS_PATH}/${me.uid}`), { checks: saved, exam, reviews, updatedAt: fb.serverTimestamp() })
     .then(() => { syncStatus.textContent = "클라우드 저장됨 ✓"; })
     .catch(e => {
       syncStatus.textContent = e && e.code === "PERMISSION_DENIED" ? "저장 실패: 쓰기 권한 없음" : "저장 실패";
@@ -601,6 +648,12 @@ function update(save) {
     i.dt.value = typeof saved[i.id] === "string" ? saved[i.id] : "";
     i.dt.disabled = !editable;
     i.dt.max = today;
+    i.rvBtns.forEach((rb, k) => {
+      const v = reviews[rvKey(i.id, k + 1)];
+      rb.classList.toggle("on", !!v);
+      rb.disabled = !editable || !i.cb.checked;
+      rb.title = v ? `복습 ${k + 1}회 · ${v}` : (i.cb.checked ? `복습 ${k + 1}회 체크` : "강의를 완료하면 복습을 체크할 수 있어요");
+    });
     if (i.cb.checked) { doneN++; doneM += i.min; bd[i.book].d += i.min; }
   });
   const totM = TOTAL_MIN;
@@ -617,6 +670,7 @@ function update(save) {
     `강의 수 기준 ${(doneN/items.length*100).toFixed(1)}% · 수강 ${fmt(doneM)} / 전체 ${fmt(totM)} (남은 시간 ${fmt(totM-doneM)})`;
   bd.forEach((x,i)=>{ $("bp"+i).textContent = Math.round(x.d/x.t*100) + "%"; });
   updatePlan(totM, doneM);
+  updateReviews();
   if (save) persist();
   renderTabs();
 }
@@ -672,6 +726,37 @@ function updatePlan(totM, doneM) {
   }).join("");
 }
 
+// 회차별 복습 진행률(강의 수 기준)과 책별 복습 현황을 그립니다.
+function updateReviews() {
+  const today = todayStr();
+  const per = Array.from({length: REVIEW_ROUNDS}, () => 0);
+  const perBook = DATA.map(() => ({n: 0, r: Array.from({length: REVIEW_ROUNDS}, () => 0)}));
+  let todayN = 0;
+  items.forEach(i => {
+    perBook[i.book].n++;
+    for (let n = 1; n <= REVIEW_ROUNDS; n++) {
+      const v = reviews[rvKey(i.id, n)];
+      if (!v) continue;
+      per[n - 1]++; perBook[i.book].r[n - 1]++;
+      if (v === today) todayN++;
+    }
+  });
+  const total = items.length;
+  $("reviewRows").innerHTML = per.map((c, k) => {
+    const p = Math.round(c / total * 100);
+    return `<div class="rvrow"><span>${k + 1}회 복습</span>` +
+      `<div class="bar"><i style="width:${p}%"></i></div><span class="meta">${c} / ${total}강 (${p}%)</span></div>`;
+  }).join("");
+  const doneN = items.filter(i => i.cb.checked).length;
+  const firstLeft = items.filter(i => i.cb.checked && !reviews[rvKey(i.id, 1)]).length;
+  $("reviewMeta").textContent = `오늘 복습 ${todayN}회 · ` +
+    (doneN === 0 ? "강의를 완료하면 각 강의 아래 복습 버튼을 누를 수 있어요."
+      : firstLeft > 0 ? `완료한 강의 중 1회 복습이 남은 강의 ${firstLeft}강` : "완료한 강의는 모두 1회 이상 복습했어요.");
+  perBook.forEach((b, bi) => {
+    $("br" + bi).textContent = "복습 " + b.r.map((c, k) => `${k + 1}회 ${Math.round(c / b.n * 100)}%`).join(" · ");
+  });
+}
+
 examEl.addEventListener("change", () => {
   if (!canEdit()) { examEl.value = exam; return; }
   exam = examEl.value;
@@ -679,10 +764,10 @@ examEl.addEventListener("change", () => {
 });
 
 $("all").onclick  = () => { if (!canEdit()) return; items.forEach(i=>{ if(!i.cb.checked){ i.cb.checked=true; saved[i.id]=todayStr(); } }); update(true); };
-$("none").onclick = () => { if (!canEdit()) return; if(confirm("전체 해제할까요?")){ items.forEach(i=>{i.cb.checked=false; saved[i.id]=false;}); update(true); } };
+$("none").onclick = () => { if (!canEdit()) return; if(confirm("강의 체크와 복습 기록을 모두 해제할까요?")){ items.forEach(i=>{i.cb.checked=false; saved[i.id]=false;}); reviews = {}; update(true); } };
 
 $("exp").onclick = () => {
-  const data = { app: "deriv-checklist", version: 1, exam, checks: saved };
+  const data = { app: "deriv-checklist", version: 2, exam, checks: saved, reviews };
   const blob = new Blob([JSON.stringify(data, null, 2)], {type: "application/json"});
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
@@ -703,6 +788,8 @@ fileEl.addEventListener("change", () => {
       if (data.app !== "deriv-checklist" || typeof data.checks !== "object" || !data.checks) throw 0;
       if (!confirm("현재 진도를 가져온 파일의 내용으로 덮어씁니다. 계속할까요?")) { ioMsg.textContent = "가져오기를 취소했습니다."; return; }
       saved = data.checks;
+      // 복습 기록이 없는 예전(version 1) 파일이면 지금 복습 기록을 그대로 둡니다.
+      if (data.reviews && typeof data.reviews === "object") reviews = data.reviews;
       exam = typeof data.exam === "string" ? data.exam : "";
       examEl.value = exam;
       items.forEach(i => { i.cb.checked = !!saved[i.id]; });
